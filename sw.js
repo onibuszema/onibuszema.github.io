@@ -1,30 +1,39 @@
 /* Ônibus Zema — modo offline (app + mapa de Araxá) */
-var V = 'onibus-zema-v2';
-/* Ao trocar o araxa.pmtiles no repositório, mude para -v2, -v3… para os celulares baixarem o mapa novo. */
-var MAPA = 'onibus-zema-mapa-v1';
+var V = 'onibus-zema-v3';
+/* Ao trocar o araxa.pmtiles no repositório, aumente o número (-v3, -v4…) para os celulares baixarem o mapa novo. */
+var MAPA = 'onibus-zema-mapa-v2';
 var SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 var PM_URL = new URL('araxa.pmtiles', self.registration.scope).href;
 var PL_URL = 'https://cdn.jsdelivr.net/npm/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js';
 
 /* ---------- mapa: baixa o arquivo inteiro uma vez e responde às leituras por partes (Range) ---------- */
 var blobMapa = null;
+function mapaValido(b) { return b && b.size > 16384; }
+function baixarMapa(c) {
+  /* cache: 'reload' ignora o cache HTTP do navegador (que pode guardar só um pedaço do arquivo) */
+  return fetch(PM_URL, { cache: 'reload' }).then(function (res) {
+    if (!res.ok || res.status !== 200) return null;
+    return res.blob().then(function (b) {
+      if (!mapaValido(b)) return null;
+      var r = new Response(b, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(b.size) } });
+      return c.put(PM_URL, r).then(function () { return b; });
+    });
+  });
+}
 function guardarMapa() {
   return caches.open(MAPA).then(function (c) {
     return c.match(PM_URL).then(function (r) {
-      if (r) return r;
-      return fetch(PM_URL, { cache: 'no-cache' }).then(function (res) {
-        if (!res.ok || res.status !== 200) return null;
-        return c.put(PM_URL, res.clone()).then(function () { return res; });
+      if (!r) return baixarMapa(c);
+      return r.blob().then(function (b) {
+        if (mapaValido(b)) return b;
+        return c.delete(PM_URL).then(function () { return baixarMapa(c); });
       });
     });
   });
 }
 function pegarBlob() {
   if (blobMapa) return Promise.resolve(blobMapa);
-  return guardarMapa().then(function (r) {
-    if (!r) return null;
-    return r.blob().then(function (b) { blobMapa = b; return b; });
-  });
+  return guardarMapa().then(function (b) { if (b) blobMapa = b; return b || null; });
 }
 function servirMapa(req) {
   return pegarBlob().then(function (b) {
