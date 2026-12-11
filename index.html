@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ônibus Zema</title>
+<meta name="description" content="Rotas, pontos e horários dos ônibus do Grupo Zema">
+<meta name="theme-color" content="#004A8F">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ônibus Zema">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+#pwaCarga{position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;background:#004A8F;color:#fff;font:600 17px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;transition:opacity .3s}
+#pwaCarga img{width:96px;height:96px;border-radius:22px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+#pwaCarga button{display:none;min-height:48px;padding:0 22px;border:0;border-radius:12px;background:#FFCB05;color:#2b2000;font:700 16px system-ui,sans-serif}
+.pwaBar{position:fixed;left:0;right:0;bottom:0;z-index:9000;display:flex;align-items:center;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#004A8F;color:#fff;font:600 15px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-shadow:0 -4px 16px rgba(0,0,0,.2)}
+.pwaBar span{flex:1}
+.pwaBar button{min-height:44px;padding:0 16px;border:0;border-radius:12px;background:#FFCB05;color:#2b2000;font:700 15px system-ui,sans-serif;cursor:pointer}
+.pwaBar .x{background:transparent;color:#fff;font-size:22px;padding:0 8px}
+#pwaOff{position:fixed;top:0;left:0;right:0;z-index:9001;display:none;padding:calc(6px + env(safe-area-inset-top)) 12px 6px;background:#3a2a00;color:#FFCB05;text-align:center;font:600 14px system-ui,sans-serif}
+#pwaIos{position:fixed;inset:0;z-index:9500;display:none;align-items:flex-end;justify-content:center;background:rgba(0,20,45,.55)}
+#pwaIos div{width:100%;max-width:520px;margin:0 8px calc(8px + env(safe-area-inset-bottom));padding:20px;border-radius:20px;background:#fff;color:#14233a;font:16px/1.45 system-ui,-apple-system,sans-serif}
+#pwaIos b{display:block;margin-bottom:8px;color:#004A8F;font-size:18px}
+#pwaIos ol{margin:0 0 16px;padding-left:22px}#pwaIos li{margin:6px 0}
+#pwaIos button{width:100%;min-height:48px;border:0;border-radius:12px;background:#FFCB05;color:#2b2000;font:700 16px system-ui,sans-serif}
+</style>
+</head>
+<body>
+<div id="pwaCarga"><img src="icon-192.png" alt=""><span id="pwaMsg">Carregando rotas…</span><button id="pwaTentar" type="button">Tentar de novo</button></div>
+<div id="pwaOff">Sem internet: mostrando as últimas rotas salvas no celular.</div>
+<script data-pwa>
+(function () {
+  'use strict';
+  var API = 'https://script.google.com/macros/s/AKfycbwYcHK1CqP4EZ842jMX62_Bb3glbecMz-cbOFpvk0wjG6gn6Bvk6kRPKjaGe7HSzjbohA/exec';
+  var K_PAG = 'pwa_pagina_v1', K_DADOS = 'pwa_dados_v1', K_FECHOU = 'pwa_instalar_fechado';
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function $(id) { return document.getElementById(id); }
+
+  /* ---------- chamada ao Apps Script ---------- */
+  function chamar(fn, args) {
+    var url = API + '?fn=' + encodeURIComponent(fn) + '&args=' + encodeURIComponent(JSON.stringify(args || [])) + '&t=' + Date.now();
+    var ctl = ('AbortController' in window) ? new AbortController() : null;
+    var tm = ctl ? setTimeout(function () { ctl.abort(); }, 20000) : null;
+    return fetch(url, { redirect: 'follow', signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { if (tm) clearTimeout(tm); if (!j || !j.ok) throw new Error((j && j.erro) || 'Resposta inválida'); return j.r; })
+      .catch(function (e) { if (tm) clearTimeout(tm); throw e; });
+  }
+  function offline(sim) { var b = $('pwaOff'); if (b) b.style.display = sim ? 'block' : 'none'; }
+  window.addEventListener('online', function () { offline(false); });
+
+  /* ---------- google.script.run compatível (o app web roda sem mudanças) ---------- */
+  function runner(ok, falha) {
+    return new Proxy({}, { get: function (_, nome) {
+      if (nome === 'withSuccessHandler') return function (f) { return runner(f, falha); };
+      if (nome === 'withFailureHandler') return function (f) { return runner(ok, f); };
+      if (nome === 'withUserObject') return function () { return runner(ok, falha); };
+      return function () {
+        var args = Array.prototype.slice.call(arguments);
+        chamar(nome, args).then(function (r) {
+          if (nome === 'getDados' && r && r.rotas) lsSet(K_DADOS, JSON.stringify(r));
+          offline(false);
+          if (ok) ok(r);
+        }).catch(function (e) {
+          if (nome === 'getDados' && !args[0]) {
+            var c = lsGet(K_DADOS);
+            if (c) { try { var d = JSON.parse(c); offline(true); if (ok) ok(d); return; } catch (x) {} }
+          }
+          if (!navigator.onLine) offline(true);
+          if (falha) falha(e);
+        });
+      };
+    } });
+  }
+  window.google = { script: { run: runner(null, null) } };
+
+  /* ---------- monta a página do app (a mesma da versão web) ---------- */
+  function montar(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    Array.prototype.forEach.call(doc.head.querySelectorAll('link[rel="stylesheet"], link[rel="preconnect"], style'), function (n) {
+      document.head.appendChild(document.importNode(n, true));
+    });
+    var headScripts = Array.prototype.slice.call(doc.head.querySelectorAll('script'));
+    if (doc.body.className) document.body.className += ' ' + doc.body.className;
+    var carga = $('pwaCarga');
+    Array.prototype.slice.call(doc.body.childNodes).forEach(function (n) {
+      document.body.insertBefore(document.importNode(n, true), carga);
+    });
+    headScripts.forEach(function (s) { var n = document.createElement('script'); n.textContent = s.textContent; document.head.appendChild(n); });
+    Array.prototype.slice.call(document.body.querySelectorAll('script:not([data-pwa])')).forEach(function (s) {
+      var n = document.createElement('script');
+      if (s.src) n.src = s.src; else n.textContent = s.textContent;
+      s.parentNode.replaceChild(n, s);
+    });
+    carga.style.opacity = '0';
+    setTimeout(function () { carga.remove(); }, 350);
+    iniciarInstalar();
+  }
+  function falhaCarga() {
+    $('pwaMsg').textContent = 'Sem conexão. Conecte-se à internet para abrir o app pela primeira vez.';
+    $('pwaTentar').style.display = 'block';
+  }
+  $('pwaTentar').addEventListener('click', function () { location.reload(); });
+
+  var cache = lsGet(K_PAG);
+  if (cache) {
+    montar(cache);
+    chamar('pagina', []).then(function (h) {
+      if (h && h !== cache) { lsSet(K_PAG, h); barra('Nova versão do app disponível.', 'Atualizar', function () { location.reload(); }); }
+    }).catch(function () {});
+  } else {
+    chamar('pagina', []).then(function (h) { lsSet(K_PAG, h); montar(h); }).catch(falhaCarga);
+  }
+
+  /* ---------- instalar ---------- */
+  var promptInstalar = null, barraAtual = null;
+  function instalado() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+  function ehIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+  function fechouRecente() { var t = +lsGet(K_FECHOU) || 0; return Date.now() - t < 7 * 864e5; }
+  function barra(txt, rotulo, acao, fechavel) {
+    if (barraAtual) barraAtual.remove();
+    var b = document.createElement('div'); b.className = 'pwaBar'; b.setAttribute('role', 'region');
+    b.innerHTML = '<span></span><button type="button" class="ok"></button>' + (fechavel ? '<button type="button" class="x" aria-label="Fechar">×</button>' : '');
+    b.querySelector('span').textContent = txt; b.querySelector('.ok').textContent = rotulo;
+    b.querySelector('.ok').addEventListener('click', acao);
+    if (fechavel) b.querySelector('.x').addEventListener('click', function () { lsSet(K_FECHOU, String(Date.now())); fecharBarra(); });
+    document.body.appendChild(b); document.body.style.paddingBottom = (b.offsetHeight + 8) + 'px';
+    barraAtual = b;
+  }
+  function fecharBarra() { if (barraAtual) { barraAtual.remove(); barraAtual = null; } document.body.style.paddingBottom = ''; }
+  function iniciarInstalar() {
+    if (instalado() || fechouRecente()) return;
+    if (promptInstalar) return mostrarAndroid();
+    if (ehIOS()) barra('Instale o app Ônibus Zema na tela inicial.', 'Como instalar', function () { $('pwaIos').style.display = 'flex'; }, true);
+  }
+  function mostrarAndroid() {
+    if (instalado() || fechouRecente()) return;
+    barra('📲 Instale o app Ônibus Zema no seu celular.', 'Instalar', function () {
+      if (!promptInstalar) return;
+      promptInstalar.prompt();
+      promptInstalar.userChoice.then(function (c) { if (c && c.outcome === 'accepted') fecharBarra(); promptInstalar = null; });
+    }, true);
+  }
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); promptInstalar = e; if (!$('pwaCarga')) mostrarAndroid(); });
+  window.addEventListener('appinstalled', function () { fecharBarra(); });
+
+  if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+})();
+</script>
+<div id="pwaIos" role="dialog" aria-modal="true" aria-label="Como instalar no iPhone"><div>
+<b>Instalar no iPhone</b>
+<ol>
+<li>Toque em <strong>Compartilhar</strong> (o quadrado com a seta para cima ⬆️), na barra do Safari.</li>
+<li>Role e toque em <strong>Adicionar à Tela de Início</strong>.</li>
+<li>Toque em <strong>Adicionar</strong>. O ícone Ônibus Zema aparece na tela inicial.</li>
+</ol>
+<button type="button" data-pwa-fechar>Entendi</button>
+</div></div>
+<script data-pwa>document.querySelector('[data-pwa-fechar]').addEventListener('click',function(){document.getElementById('pwaIos').style.display='none';});</script>
+</body>
+</html>
