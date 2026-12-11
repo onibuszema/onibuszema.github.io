@@ -33,6 +33,66 @@
 <div id="pwaCarga"><img src="icon-192.png" alt=""><span id="pwaMsg">Carregando rotas…</span><button id="pwaTentar" type="button">Tentar de novo</button></div>
 <div id="pwaOff">Sem internet: mostrando as últimas rotas salvas no celular.</div>
 <script data-pwa>
+/* ---------- mapa offline de Araxá (araxa.pmtiles hospedado neste repositório) ----------
+   O Apps Script continua chamando L.tileLayer(OpenStreetMap). Aqui no app, essa chamada é trocada
+   pelo mapa próprio, que o sw.js guarda no celular. Se o arquivo não existir ou falhar, volta ao OSM. */
+(function () {
+  'use strict';
+  var PM = 'araxa.pmtiles';
+  var PL = 'https://cdn.jsdelivr.net/npm/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js';
+  var AREA = [[-19.650, -47.000], [-19.530, -46.880]]; /* perímetro urbano + margem (sul, oeste / norte, leste) */
+  var pPL = null, pArq = null;
+  function carregarPL() {
+    if (pPL) return pPL;
+    pPL = new Promise(function (ok, erro) {
+      if (window.protomapsL) return ok();
+      var s = document.createElement('script');
+      s.src = PL; s.crossOrigin = 'anonymous';
+      s.onload = function () { window.protomapsL ? ok() : erro(new Error('protomapsL')); };
+      s.onerror = erro;
+      document.head.appendChild(s);
+    });
+    return pPL;
+  }
+  function arquivoExiste() {
+    if (pArq) return pArq;
+    pArq = fetch(PM, { headers: { Range: 'bytes=0-6' } }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function (t) { if (t.indexOf('PMTiles') !== 0) throw new Error('arquivo inválido'); });
+    return pArq;
+  }
+  function ajustar(Lx) {
+    if (!Lx || typeof Lx.tileLayer !== 'function' || Lx.__mapaZema) return;
+    Lx.__mapaZema = true;
+    var original = Lx.tileLayer;
+    Lx.tileLayer = function (url, opts) {
+      if (typeof url !== 'string' || !/openstreetmap\.org/i.test(url)) return original.apply(this, arguments);
+      var grupo = Lx.layerGroup(), pronto = false;
+      function usarOSM() { if (pronto) return; pronto = true; grupo.addLayer(original.call(Lx, url, opts)); }
+      Promise.all([carregarPL(), arquivoExiste()]).then(function () {
+        if (pronto) return; pronto = true;
+        grupo.addLayer(window.protomapsL.leafletLayer({
+          url: PM, flavor: 'light', lang: 'pt',
+          maxDataZoom: 15, maxZoom: (opts && opts.maxZoom) || 19,
+          bounds: AREA
+        }));
+      }).catch(usarOSM);
+      return grupo;
+    };
+  }
+  var atual = window.L;
+  try {
+    Object.defineProperty(window, 'L', {
+      configurable: true, enumerable: true,
+      get: function () { return atual; },
+      set: function (v) { atual = v; try { ajustar(v); } catch (e) {} }
+    });
+  } catch (e) {}
+  if (atual) ajustar(atual);
+})();
+</script>
+<script data-pwa>
 (function () {
   'use strict';
   var API = 'https://script.google.com/macros/s/AKfycbwYcHK1CqP4EZ842jMX62_Bb3glbecMz-cbOFpvk0wjG6gn6Bvk6kRPKjaGe7HSzjbohA/exec';
